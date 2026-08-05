@@ -1,6 +1,6 @@
 # Demand Planning with Machine Learning
 
-![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/RoldanRamon/demand-planning-ml/actions/workflows/ci.yml/badge.svg)
 
 Forecasting daily product demand on the real **M5 Forecasting - Accuracy**
 dataset (Walmart, via Kaggle) with an operational, honestly-validated setup —
@@ -10,8 +10,6 @@ Added (FVA)**, and prediction-interval coverage, at both item and category
 level.
 
 ![Dashboard](docs/dashboard.jpg)
-
-> Replace `OWNER/REPO` in the CI badge above once the repository is pushed.
 
 ## Why this project
 
