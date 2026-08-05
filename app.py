@@ -1,13 +1,12 @@
-"""
-Streamlit dashboard for the demand forecasting results (M5 / Walmart).
+"""Streamlit dashboard for the M5 demand forecasting case study.
 
-Structured as a short narrative rather than a grid of loose charts: each
-section in the sidebar makes one point (baseline vs. ML, why bias matters,
-why aggregation level matters, where the model struggles), with the chart
-as evidence for that point rather than the whole story.
-
-Reads the CSVs produced by `src/m5_forecast.py` (results/).
+Structured as a narrative walkthrough (sidebar) rather than a grid of loose
+charts: each section makes one point and uses a chart as evidence. All
+numbers are read from the artifacts in results/ (produced by
+`python -m src.pipeline`), so the prose never drifts from the data.
 """
+from __future__ import annotations
+
 from pathlib import Path
 
 import numpy as np
@@ -22,118 +21,124 @@ RESULTS_DIR = ROOT / "results"
 COLOR_ACTUAL = "#0b0b0b"
 COLOR_NAIVE = "#eb6834"
 COLOR_ML = "#2a78d6"
+COLOR_VIOLET = "#4a3aa7"
 COLOR_MUTED = "#898781"
 SURFACE = "#fcfcfb"
 GRID = "#e1e0d9"
+INK = "#0b0b0b"
+MUTED_INK = "#52514e"
 
 
 def wmape(y_true, y_pred):
-    return (y_true - y_pred).abs().sum() / y_true.abs().sum()
-
-
-def bias(y_true, y_pred):
-    return (y_pred.sum() - y_true.sum()) / y_true.sum()
+    y_true, y_pred = np.asarray(y_true, float), np.asarray(y_pred, float)
+    return np.abs(y_true - y_pred).sum() / np.abs(y_true).sum()
 
 
 @st.cache_data
-def load_data():
-    granular = pd.read_csv(RESULTS_DIR / "m5_forecast_results.csv", parse_dates=["date"])
-    category = pd.read_csv(RESULTS_DIR / "m5_forecast_results_category.csv", parse_dates=["date"])
-    daily_category = pd.read_csv(RESULTS_DIR / "eda_daily_category.csv", parse_dates=["date"])
-    dow_seasonality = pd.read_csv(RESULTS_DIR / "eda_dow_seasonality.csv")
-    promo_effect = pd.read_csv(RESULTS_DIR / "eda_promo_effect.csv")
-    eda_summary = pd.read_csv(RESULTS_DIR / "eda_summary.csv")
-    feature_importance = pd.read_csv(RESULTS_DIR / "feature_importance.csv")
-    return granular, category, daily_category, dow_seasonality, promo_effect, eda_summary, feature_importance
-
-
-INK = "#0b0b0b"
-MUTED_INK = "#52514e"
+def load() -> dict[str, pd.DataFrame]:
+    def rd(name, **kw):
+        return pd.read_csv(RESULTS_DIR / name, **kw)
+    return {
+        "granular": rd("m5_forecast_results.csv", parse_dates=["date"]),
+        "category": rd("m5_forecast_results_category.csv", parse_dates=["date"]),
+        "daily_category": rd("eda_daily_category.csv", parse_dates=["date"]),
+        "dow": rd("eda_dow_seasonality.csv"),
+        "promo": rd("eda_promo_effect.csv"),
+        "eda_summary": rd("eda_summary.csv"),
+        "feature_importance": rd("feature_importance.csv"),
+        "backtest": rd("backtest_windows.csv"),
+        "fva": rd("fva_by_category.csv"),
+        "horizon": rd("horizon_comparison.csv"),
+        "coverage": rd("interval_coverage.csv"),
+        "money": rd("money_impact.csv"),
+        "summary": rd("metrics_summary.csv"),
+    }
 
 
 def base_layout(fig, height=380, has_legend=True, **kwargs):
     title = kwargs.pop("title", None)
     if title is not None:
         kwargs["title"] = {"text": title, "font": {"color": INK}}
-    bottom_margin = 55 if has_legend else 10
+    axis = lambda: {"gridcolor": GRID, "zeroline": False, "color": MUTED_INK,
+                    "tickfont": {"color": MUTED_INK}, "title": {"font": {"color": MUTED_INK}},
+                    "linecolor": GRID}
     fig.update_layout(
         height=height,
-        margin={"t": 45, "l": 10, "r": 10, "b": bottom_margin},
-        plot_bgcolor=SURFACE,
-        paper_bgcolor=SURFACE,
+        margin={"t": 45, "l": 10, "r": 10, "b": 55 if has_legend else 10},
+        plot_bgcolor=SURFACE, paper_bgcolor=SURFACE,
         font={"color": INK},
-        legend={
-            "orientation": "h", "yanchor": "top", "y": -0.15, "xanchor": "left", "x": 0,
-            "font": {"color": INK}, "bgcolor": "rgba(0,0,0,0)",
-        } if has_legend else {},
-        xaxis={"gridcolor": GRID, "zeroline": False, "color": MUTED_INK,
-               "tickfont": {"color": MUTED_INK}, "title": {"font": {"color": MUTED_INK}},
-               "linecolor": GRID},
-        yaxis={"gridcolor": GRID, "zeroline": False, "color": MUTED_INK,
-               "tickfont": {"color": MUTED_INK}, "title": {"font": {"color": MUTED_INK}},
-               "linecolor": GRID},
+        legend=({"orientation": "h", "yanchor": "top", "y": -0.15, "xanchor": "left",
+                 "x": 0, "font": {"color": INK}, "bgcolor": "rgba(0,0,0,0)"}
+                if has_legend else {}),
+        xaxis=axis(), yaxis=axis(),
         **kwargs,
     )
     return fig
 
 
-st.set_page_config(page_title="Demand Planning — M5 Forecast", layout="wide", initial_sidebar_state="expanded")
-granular, category, daily_category, dow_seasonality, promo_effect, eda_summary, feature_importance = load_data()
+def chart(fig):
+    st.plotly_chart(fig, width="stretch", theme=None)
 
-g_wmape_naive = wmape(granular["sales"], granular["pred_naive"])
-g_wmape_ml = wmape(granular["sales"], granular["pred_ml"])
-g_bias_naive = bias(granular["sales"], granular["pred_naive"])
-g_bias_ml = bias(granular["sales"], granular["pred_ml"])
-c_wmape_naive = wmape(category["sales"], category["pred_naive"])
-c_wmape_ml = wmape(category["sales"], category["pred_ml"])
 
-# --- Sidebar navigation --------------------------------------------------
+d = load()
+s = d["summary"].iloc[0]
+H = int(s["horizon_days"])
+N_SERIES = int(d["granular"]["id"].nunique())
+
+st.set_page_config(page_title="Demand Planning — M5 Forecast", layout="wide",
+                   initial_sidebar_state="expanded")
+
+# --- Sidebar ------------------------------------------------------------
 st.sidebar.title("Demand Planning")
 st.sidebar.caption("M5 (Walmart) forecast case study")
-section = st.sidebar.radio(
-    "Story",
-    [
-        "1. The problem",
-        "2. Data & ETL",
-        "3. Does ML help?",
-        "4. Why Bias, not just error",
-        "5. The rollup effect",
-        "6. Where the model struggles",
-        "7. Model diagnostics",
-        "8. Explore an item",
-        "Technology & Methodology",
-    ],
-    label_visibility="collapsed",
-)
+SECTIONS = [
+    "1. The problem",
+    "2. Data & ETL",
+    "3. Does ML help?",
+    "4. Why Bias, not just error",
+    "5. Forecast Value Added",
+    "6. The rollup effect",
+    "7. Backtesting stability",
+    "8. Prediction intervals",
+    "9. Forecast horizon",
+    "10. Where the model struggles",
+    "11. Model diagnostics",
+    "12. Business impact",
+    "13. Explore an item",
+    "Technology & Methodology",
+]
+section = st.sidebar.radio("Story", SECTIONS, label_visibility="collapsed")
 st.sidebar.divider()
 st.sidebar.caption(
-    "Store CA_1, 180 series (60 items × 3 categories), 8-week holdout. "
-    "Baseline: naive seasonal. Model: GradientBoostingRegressor."
+    f"Store CA_1, {N_SERIES} series, {H}-day operational horizon, rolling-origin backtested. "
+    "Baseline: naive seasonal. Model: HistGradientBoosting (Poisson)."
 )
 
 # ==========================================================================
 if section == "1. The problem":
     st.title("Can machine learning improve demand forecasts?")
     st.markdown(
-        """
+        f"""
 Every demand plan is a bet: forecast too high and you tie up cash in excess
 inventory; forecast too low and you stock out. Retail and CPG supply chains
 run on this trade-off every week, for every SKU, at every location.
 
-This project tests a simple question on **real retail data** (the M5 /
-Walmart dataset, 180 item-store series): does a Machine Learning model
-actually beat the kind of simple seasonal average a planner might use as a
-first pass — and where does it help most?
+This project tests that question on **real retail data** (the M5 / Walmart
+dataset) with a genuinely operational setup: forecasting a **{H}-day
+horizon** the way a demand plan is actually built — weeks ahead, using only
+information known at the planning moment — and validating it across
+**multiple rolling time windows**, not a single lucky slice.
 
-Use the sections on the left to walk through the analysis — data source,
-exploration, results, and model diagnostics — or jump straight to
-**"8. Explore an item"** to see individual forecasts.
+Walk through the sections on the left, or jump to **"13. Explore an item"**
+for individual forecasts.
         """
     )
-    col1, col2, col3 = st.columns(3)
-    col1.metric("WMAPE — ML (granular)", f"{g_wmape_ml*100:.1f}%")
-    col2.metric("Bias — ML (granular)", f"{g_bias_ml*100:+.1f}%")
-    col3.metric("WMAPE — ML (category rollup)", f"{c_wmape_ml*100:.1f}%")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("WMAPE — ML (granular)", f"{s['wmape_ml_granular']:.1f}%")
+    c2.metric("Bias — ML (granular)", f"{s['bias_ml_granular']:+.1f}%")
+    c3.metric("WMAPE — ML (category)", f"{s['wmape_ml_category']:.1f}%")
+    c4.metric("Forecast Value Added", f"{s['fva_overall']:+.1f}%",
+              help="Relative WMAPE improvement over the naive baseline.")
 
 # ==========================================================================
 elif section == "2. Data & ETL":
@@ -145,116 +150,97 @@ dataset, so the noise, intermittency and scale are the genuine article.
 
 **Source:** [M5 Forecasting - Accuracy](https://www.kaggle.com/competitions/m5-forecasting-accuracy)
 competition dataset, hosted on **Kaggle**, built from ~5 years of real
-Walmart sales across 10 stores, 3 US states and 3,049 products. It is the
-most widely used public benchmark in the demand forecasting field (used in
-academic papers and by practitioners) — chosen here over a synthetic
-dataset specifically so the results reflect real purchasing patterns,
-not an idealized signal.
+Walmart sales across 10 stores, 3 US states and 3,049 products — the most
+widely used public benchmark in demand forecasting. Downloaded via the
+Kaggle API (`kagglehub`).
 
-This app works on a **sample**: store `CA_1`, 60 items per category
-(180 series), to keep the pipeline fast to iterate on. The same code
-generalizes to the full 30,490-series dataset.
+This app works on a **sample**: store `CA_1`, 60 items per category, to keep
+the pipeline fast to iterate on. The same code generalizes to the full
+30,490-series dataset.
         """
     )
-
     st.markdown("#### Raw files")
-    files_df = pd.DataFrame([
-        {"file": "sales_train_validation.csv", "grain": "1 row per item × store", "content": "daily unit sales, wide format (one column per day)"},
-        {"file": "calendar.csv", "grain": "1 row per day", "content": "date, weekday, month, events/holidays, SNAP (food-assistance) flags"},
-        {"file": "sell_prices.csv", "grain": "1 row per item × store × week", "content": "weekly selling price"},
-    ])
-    st.table(files_df.set_index("file"))
+    st.table(pd.DataFrame([
+        {"file": "sales_train_validation.csv", "grain": "item × store", "content": "daily unit sales, wide format"},
+        {"file": "calendar.csv", "grain": "day", "content": "date, weekday, events/holidays, SNAP flags"},
+        {"file": "sell_prices.csv", "grain": "item × store × week", "content": "weekly selling price"},
+    ]).set_index("file"))
 
     st.markdown("#### ETL steps")
     st.markdown(
         """
-1. **Reshape** `sales_train_validation.csv` from wide (one column per day)
-   to long (one row per item-store-day) with `pandas.melt`.
-2. **Merge** in `calendar.csv` (date, weekday, SNAP/promo signal) and
-   `sell_prices.csv` (weekly price) on their respective keys.
-3. **Feature engineering**: lag features (1/7/14/28 days), rolling
-   mean/std (7/28 days), calendar features (day-of-week, day-of-year),
-   and categorical codes for item/department/category.
-4. **Time-based split**: train on the past, hold out the last 8 weeks —
-   never a random split, since a forecast model is only ever asked to
-   predict the future in production.
+1. **Reshape** the wide sales table to long (one row per item-store-day) with `pandas.melt`.
+2. **Merge** calendar (date, weekday, event/SNAP signal) and weekly price data.
+3. **Feature engineering** — horizon-aware lags, rolling mean/std, calendar and price/promo features (see *"9. Forecast horizon"* for why *horizon-aware* matters).
+4. **Time-based split** — train on the past, hold out the future; never a random split.
         """
     )
-
-    s = eda_summary.iloc[0]
-    st.markdown("#### A first look at the data (before any modeling)")
+    st.markdown("#### A first look (before any modeling)")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Days covered", f"{int(s['n_days'])}")
-    c2.metric("Series in sample", f"{int(s['n_series'])}")
-    c3.metric("Zero-sales days", f"{s['pct_zero_sales_days']:.1f}%")
-    c4.metric("Mean daily units (per series)", f"{s['mean_daily_sales']:.1f}")
+    c1.metric("Days covered", f"{int(d['eda_summary'].iloc[0]['n_days'])}")
+    c2.metric("Series in sample", f"{int(d['eda_summary'].iloc[0]['n_series'])}")
+    c3.metric("Zero-sales days", f"{d['eda_summary'].iloc[0]['pct_zero_sales_days']:.1f}%")
+    c4.metric("Mean daily units", f"{d['eda_summary'].iloc[0]['mean_daily_sales']:.1f}")
 
     fig = go.Figure()
-    for i, (cat, g) in enumerate(daily_category.groupby("cat_id")):
-        color = [COLOR_ML, COLOR_NAIVE, "#4a3aa7"][i % 3]
-        fig.add_trace(go.Scatter(x=g["date"], y=g["total_sales"], name=cat, mode="lines", line={"color": color, "width": 1.5}))
-    base_layout(fig, height=380, title="Total daily sales by category (full 2011–2016 history, sampled series)", yaxis_title="Units sold")
-    st.plotly_chart(fig, width="stretch", theme=None)
+    for i, (cat, g) in enumerate(d["daily_category"].groupby("cat_id")):
+        fig.add_trace(go.Scatter(x=g["date"], y=g["total_sales"], name=cat, mode="lines",
+                                 line={"color": [COLOR_ML, COLOR_NAIVE, COLOR_VIOLET][i % 3], "width": 1.5}))
+    base_layout(fig, title="Total daily sales by category (full history)", yaxis_title="Units sold")
+    chart(fig)
     st.caption(
-        f"{s['pct_zero_sales_days']:.1f}% of item-store-days have zero sales — typical of retail at "
-        "SKU × store granularity, and the reason WMAPE (not plain MAPE, which breaks at zero) is used throughout."
+        f"{d['eda_summary'].iloc[0]['pct_zero_sales_days']:.1f}% of item-store-days have zero sales — "
+        "typical of retail at SKU × store grain, and why WMAPE (not plain MAPE, which breaks at zero) is used."
     )
 
     left, right = st.columns(2)
     with left:
-        dow_order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        dow_plot = dow_seasonality.set_index("dow_name").reindex(dow_order).reset_index()
-        fig_dow = go.Figure(go.Bar(x=dow_plot["dow_name"], y=dow_plot["avg_sales"], marker_color=COLOR_ML))
-        base_layout(fig_dow, title="Weekly seasonality (avg. sales by weekday)", yaxis_title="Avg. units", height=320)
-        st.plotly_chart(fig_dow, width="stretch", theme=None)
+        order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        dp = d["dow"].set_index("dow_name").reindex(order).reset_index()
+        f1 = go.Figure(go.Bar(x=dp["dow_name"], y=dp["avg_sales"], marker_color=COLOR_ML))
+        base_layout(f1, title="Weekly seasonality", yaxis_title="Avg. units", height=320, has_legend=False)
+        chart(f1)
     with right:
-        promo_plot = promo_effect.copy()
-        promo_plot["promo_label"] = promo_plot["promo_flag"].map({0: "No event", 1: "Event day"})
-        fig_promo = go.Figure()
-        for label, color in [("No event", COLOR_MUTED), ("Event day", COLOR_ML)]:
-            sub = promo_plot[promo_plot["promo_label"] == label]
-            fig_promo.add_trace(go.Bar(x=sub["cat_id"], y=sub["avg_sales"], name=label, marker_color=color))
-        base_layout(fig_promo, barmode="group", title="Avg. sales: event day vs. normal day", yaxis_title="Avg. units", height=320)
-        st.plotly_chart(fig_promo, width="stretch", theme=None)
-
-    st.caption(
-        "Weekends and calendar events (used as the `promo_flag` / `snap_CA` features) visibly shift "
-        "demand — this is exactly the signal the lag/rolling/calendar features are built to capture."
-    )
+        pp = d["promo"].copy()
+        pp["lbl"] = pp["promo_flag"].map({0: "No event", 1: "Event day"})
+        f2 = go.Figure()
+        for lbl, col in [("No event", COLOR_MUTED), ("Event day", COLOR_ML)]:
+            sub = pp[pp["lbl"] == lbl]
+            f2.add_trace(go.Bar(x=sub["cat_id"], y=sub["avg_sales"], name=lbl, marker_color=col))
+        base_layout(f2, barmode="group", title="Event day vs. normal day", yaxis_title="Avg. units", height=320)
+        chart(f2)
 
 # ==========================================================================
 elif section == "3. Does ML help?":
-    st.title("Yes — mainly by removing systematic bias")
+    st.title("Yes — and it holds up under honest validation")
     st.markdown(
-        "At the individual item-store level, the naive seasonal baseline "
-        "already gets a WMAPE of ~80% (demand at this granularity is noisy). "
-        "ML brings that down — but the bigger story is in the second chart below."
+        f"""
+At a **{H}-day operational horizon**, forecasting individual item-store
+demand is genuinely hard — but the ML model (histogram gradient boosting
+with a Poisson loss, appropriate for count data) beats the naive seasonal
+baseline on the metric that matters most, and does so **consistently across
+rolling windows** (Section 7), not just once.
+        """
     )
+    c1, c2, c3 = st.columns(3)
+    c1.metric("WMAPE (granular)", f"{s['wmape_ml_granular']:.1f}%",
+              f"{s['wmape_ml_granular']-s['wmape_naive_granular']:+.1f} pp vs. naive", delta_color="inverse")
+    c2.metric("Bias (granular)", f"{s['bias_ml_granular']:+.1f}%",
+              f"{abs(s['bias_ml_granular'])-abs(s['bias_naive_granular']):+.1f} pp |bias|", delta_color="inverse")
+    c3.metric("Forecast Value Added", f"{s['fva_overall']:+.1f}%")
 
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=["Naive seasonal"], y=[g_wmape_naive * 100], marker_color=COLOR_NAIVE, name="Naive seasonal", showlegend=False))
-    fig.add_trace(go.Bar(x=["ML (GradientBoosting)"], y=[g_wmape_ml * 100], marker_color=COLOR_ML, name="ML", showlegend=False))
-    fig.add_annotation(x="ML (GradientBoosting)", y=g_wmape_ml * 100, text=f"-{(g_wmape_naive-g_wmape_ml)*100:.1f} pp",
-                        showarrow=True, arrowhead=2, ay=-40, font={"color": COLOR_ML, "size": 14})
-    base_layout(fig, title="WMAPE — item × store level (lower is better)", yaxis_title="WMAPE (%)")
-    st.plotly_chart(fig, width="stretch", theme=None)
-
-    st.markdown("### But look at Bias, not just WMAPE")
-    fig2 = go.Figure()
-    fig2.add_trace(go.Bar(x=["Naive seasonal"], y=[g_bias_naive * 100], marker_color=COLOR_NAIVE, showlegend=False))
-    fig2.add_trace(go.Bar(x=["ML (GradientBoosting)"], y=[g_bias_ml * 100], marker_color=COLOR_ML, showlegend=False))
-    fig2.add_hline(y=0, line_color=COLOR_MUTED, line_width=1)
-    fig2.add_annotation(x="Naive seasonal", y=g_bias_naive * 100, text="under-forecasting",
-                         showarrow=True, arrowhead=2, ay=40, font={"color": COLOR_NAIVE, "size": 13})
-    fig2.add_annotation(x="ML (GradientBoosting)", y=g_bias_ml * 100, text="~neutral",
-                         showarrow=True, arrowhead=2, ay=-40, font={"color": COLOR_ML, "size": 13})
-    base_layout(fig2, title="Bias — item × store level (0% is the goal)", yaxis_title="Bias (%)")
-    st.plotly_chart(fig2, width="stretch", theme=None)
-
+    fig.add_trace(go.Bar(x=["Naive seasonal"], y=[s["wmape_naive_granular"]], marker_color=COLOR_NAIVE, showlegend=False))
+    fig.add_trace(go.Bar(x=["ML (Poisson HistGBR)"], y=[s["wmape_ml_granular"]], marker_color=COLOR_ML, showlegend=False))
+    fig.add_annotation(x="ML (Poisson HistGBR)", y=s["wmape_ml_granular"],
+                       text=f"-{s['wmape_naive_granular']-s['wmape_ml_granular']:.1f} pp",
+                       showarrow=True, arrowhead=2, ay=-40, font={"color": COLOR_ML, "size": 14})
+    base_layout(fig, title="WMAPE — item × store (lower is better)", yaxis_title="WMAPE (%)", has_legend=False)
+    chart(fig)
     st.info(
-        f"The naive baseline systematically **under-forecasts by {abs(g_bias_naive)*100:.1f}%** "
-        f"— in production that means recurring stockouts. ML is nearly neutral "
-        f"({g_bias_ml*100:+.1f}%). That shift matters more to a planner than the WMAPE gap.",
+        "WMAPE at item-store grain looks high on its own — that's the nature of daily SKU demand. "
+        "The point is **relative**: the model adds measurable value over the baseline (Section 5), "
+        "the error shrinks dramatically when aggregated (Section 6), and the improvement is stable (Section 7).",
         icon="💡",
     )
 
@@ -263,302 +249,386 @@ elif section == "4. Why Bias, not just error":
     st.title("WMAPE tells you how far off; Bias tells you which way to act")
     st.markdown(
         """
-**WMAPE** (Weighted MAPE) measures the size of the error, regardless of
-direction — it answers *"how much did we miss by, in volume terms?"*
-
-**Bias** measures the direction — *(forecast − actual) / actual* — and it's
-what actually drives inventory decisions:
+**WMAPE** measures error magnitude, regardless of direction.
+**Bias** — *(forecast − actual) / actual* — measures direction, and it is
+what drives inventory decisions:
 
 - **Negative bias** (under-forecasting) → recurring stockouts, lost sales.
 - **Positive bias** (over-forecasting) → excess inventory, markdowns, waste.
 
-A model can have "acceptable" WMAPE while still being badly biased in one
-direction — which is exactly what happens with the naive baseline here.
+A model can have "acceptable" WMAPE while being badly biased one way.
         """
     )
-    comp = pd.DataFrame({
-        "Model": ["Naive seasonal", "ML (GradientBoosting)"],
-        "WMAPE (granular)": [f"{g_wmape_naive*100:.1f}%", f"{g_wmape_ml*100:.1f}%"],
-        "Bias (granular)": [f"{g_bias_naive*100:+.1f}%", f"{g_bias_ml*100:+.1f}%"],
-    })
-    st.table(comp.set_index("Model"))
-    st.caption("A planner reading only the WMAPE column would underestimate how much the naive baseline is actually costing in stockouts.")
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=["Naive seasonal"], y=[s["bias_naive_granular"]], marker_color=COLOR_NAIVE, showlegend=False))
+    fig.add_trace(go.Bar(x=["ML (Poisson HistGBR)"], y=[s["bias_ml_granular"]], marker_color=COLOR_ML, showlegend=False))
+    fig.add_hline(y=0, line_color=COLOR_MUTED, line_width=1)
+    base_layout(fig, title="Bias — item × store (0% is the goal)", yaxis_title="Bias (%)", has_legend=False)
+    chart(fig)
+    st.table(pd.DataFrame({
+        "Model": ["Naive seasonal", "ML (Poisson HistGBR)"],
+        "WMAPE": [f"{s['wmape_naive_granular']:.1f}%", f"{s['wmape_ml_granular']:.1f}%"],
+        "Bias": [f"{s['bias_naive_granular']:+.1f}%", f"{s['bias_ml_granular']:+.1f}%"],
+    }).set_index("Model"))
 
 # ==========================================================================
-elif section == "5. The rollup effect":
+elif section == "5. Forecast Value Added":
+    st.title("Forecast Value Added — is the model worth running?")
+    st.markdown(
+        """
+**FVA** is the demand-planning discipline's core sanity check: it measures
+how much a forecast improves on a simple, free baseline. A model with
+**negative FVA is destroying value** — you'd be better off (and cheaper)
+just using the naive method. Mature planning organizations track FVA on
+every forecast step precisely to strip out effort that doesn't help.
+
+Here, FVA is the relative WMAPE reduction of the ML model over the naive
+seasonal baseline, broken down by category:
+        """
+    )
+    fva = d["fva"].sort_values("fva_pct")
+    fig = go.Figure(go.Bar(
+        x=fva["fva_pct"], y=fva["cat_id"], orientation="h",
+        marker_color=[COLOR_NAIVE if v < 0 else COLOR_ML for v in fva["fva_pct"]],
+        text=[f"{v:+.1f}%" for v in fva["fva_pct"]], textposition="outside",
+    ))
+    fig.add_vline(x=0, line_color=COLOR_MUTED, line_width=1)
+    base_layout(fig, title="FVA by category (positive = ML beats naive)", xaxis_title="FVA (%)", height=320, has_legend=False)
+    chart(fig)
+    pos = (d["fva"]["fva_pct"] > 0).sum()
+    st.info(
+        f"The model delivers positive FVA in {pos} of {len(d['fva'])} categories. "
+        "Overall FVA is reported on the headline; the category breakdown shows where the ML "
+        "effort actually pays off and where a simpler method would do — exactly the call a "
+        "planning team makes when deciding where to focus modeling.",
+        icon="📈",
+    )
+
+# ==========================================================================
+elif section == "6. The rollup effect":
     st.title("Item-level error looks scary. Category-level error is what S&OP sees.")
     st.markdown(
         """
-Individual item-store forecasts are noisy by nature — a single store can
-sell 2 units of a SKU one day and 8 the next, for reasons no model can
-predict. But most Sales & Operations Planning (S&OP) decisions — production
-volumes, replenishment to distribution centers — happen at the **category**
-level, where individual errors partly cancel out.
+Individual item-store forecasts are noisy by nature. But most Sales &
+Operations Planning (S&OP) decisions — production volumes, DC replenishment —
+happen at the **category** level, where individual errors partly cancel out.
         """
     )
     levels = ["Item × Store<br>(granular)", "Category<br>(aggregated rollup)"]
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=levels, y=[g_wmape_naive * 100, c_wmape_naive * 100], name="Naive seasonal", marker_color=COLOR_NAIVE))
-    fig.add_trace(go.Bar(x=levels, y=[g_wmape_ml * 100, c_wmape_ml * 100], name="ML (GradientBoosting)", marker_color=COLOR_ML))
-    fig.add_annotation(x=levels[1], y=c_wmape_ml * 100, text="15.0% — the number\nthat reaches S&OP",
-                        showarrow=True, arrowhead=2, ay=-50, font={"color": COLOR_ML, "size": 13})
+    fig.add_trace(go.Bar(x=levels, y=[s["wmape_naive_granular"], s["wmape_naive_category"]], name="Naive seasonal", marker_color=COLOR_NAIVE))
+    fig.add_trace(go.Bar(x=levels, y=[s["wmape_ml_granular"], s["wmape_ml_category"]], name="ML (Poisson HistGBR)", marker_color=COLOR_ML))
+    fig.add_annotation(x=levels[1], y=s["wmape_ml_category"],
+                       text=f"{s['wmape_ml_category']:.1f}% — the number<br>that reaches S&OP",
+                       showarrow=True, arrowhead=2, ay=-50, font={"color": COLOR_ML, "size": 13})
     base_layout(fig, barmode="group", title="WMAPE by aggregation level", yaxis_title="WMAPE (%)")
-    st.plotly_chart(fig, width="stretch", theme=None)
-
+    chart(fig)
     st.info(
-        "WMAPE drops from ~75% to ~15–19% once aggregated to category — the same forecasts, "
-        "a completely different read on 'how accurate are we.' This is why demand planning "
-        "tools (like o9, SAP IBP) always report accuracy at multiple hierarchy levels, "
-        "never just one.",
+        f"Two honest takeaways. First, the same forecasts read completely differently by level — "
+        f"~{s['wmape_ml_granular']:.0f}% at item grain collapses to ~{s['wmape_ml_category']:.0f}% "
+        f"aggregated, which is why demand planning tools (o9, SAP IBP) always report accuracy across "
+        f"the hierarchy. Second, at the category level the ML and naive methods essentially **converge** "
+        f"({s['wmape_ml_category']:.1f}% vs {s['wmape_naive_category']:.1f}%): aggregation cancels out "
+        f"the item-level noise the model was fighting, so a simpler method is competitive there. The "
+        f"model earns its keep at the **granular** level — bias and item-level accuracy — where "
+        f"replenishment decisions are actually made.",
         icon="📊",
     )
 
 # ==========================================================================
-elif section == "6. Where the model struggles":
-    st.title("Not all categories are equally forecastable")
-    cat_wmape = (
-        granular.groupby("cat_id")
-        .apply(lambda g: wmape(g["sales"], g["pred_ml"]) * 100, include_groups=False)
-        .reset_index(name="wmape")
-        .sort_values("wmape")
-    )
-    fig = go.Figure(go.Bar(
-        x=cat_wmape["wmape"], y=cat_wmape["cat_id"], orientation="h", marker_color=COLOR_ML,
-        text=[f"{v:.1f}%" for v in cat_wmape["wmape"]], textposition="outside",
-    ))
-    base_layout(fig, title="ML WMAPE by category (item-level)", xaxis_title="WMAPE (%)", height=320)
-    st.plotly_chart(fig, width="stretch", theme=None)
-
-    best = cat_wmape.iloc[0]
-    worst = cat_wmape.iloc[-1]
+elif section == "7. Backtesting stability":
+    st.title("One good window can be luck. Backtesting shows if the edge is real.")
     st.markdown(
         f"""
-- **{best['cat_id']}** is the easiest to forecast ({best['wmape']:.1f}% WMAPE) — likely higher,
-  steadier volume per item.
-- **{worst['cat_id']}** is the hardest ({worst['wmape']:.1f}% WMAPE) — lower, spikier
-  demand, closer to intermittent than continuous.
+A single holdout can flatter (or unfairly punish) a model. **Rolling-origin
+backtesting** retrains the model at {len(d['backtest'])} successive
+cut-offs and scores each on the following {H}-day window — the
+time-series-correct analogue of cross-validation (training data always
+precedes the window it's scored on). If the model's edge over the baseline
+holds across windows, it's real, not a fluke.
+        """
+    )
+    bt = d["backtest"]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=bt["window_end"], y=bt["wmape_naive"], name="Naive seasonal",
+                             mode="lines+markers", line={"color": COLOR_NAIVE, "width": 2, "dash": "dot"}))
+    fig.add_trace(go.Scatter(x=bt["window_end"], y=bt["wmape_ml"], name="ML (Poisson HistGBR)",
+                             mode="lines+markers", line={"color": COLOR_ML, "width": 2}))
+    base_layout(fig, title="WMAPE across rolling-origin windows", yaxis_title="WMAPE (%)", xaxis_title="Window end")
+    chart(fig)
 
-**Practical implication:** a single accuracy target across all categories doesn't
-make sense — {worst['cat_id']} needs a different service-level buffer than
-{best['cat_id']}, independent of which forecasting method is used.
+    c1, c2 = st.columns(2)
+    c1.metric("Mean FVA across windows", f"{s['backtest_fva_mean']:+.1f}%")
+    c2.metric("FVA std. dev. across windows", f"{s['backtest_fva_std']:.1f} pp",
+              help="Lower = the model's advantage is more consistent over time.")
+    fig2 = go.Figure(go.Bar(x=bt["window_end"], y=bt["fva_pct"], marker_color=COLOR_ML,
+                            text=[f"{v:+.1f}%" for v in bt["fva_pct"]], textposition="outside"))
+    fig2.add_hline(y=0, line_color=COLOR_MUTED, line_width=1)
+    base_layout(fig2, title="Forecast Value Added per window", yaxis_title="FVA (%)", xaxis_title="Window end", height=320, has_legend=False)
+    chart(fig2)
+    st.caption("Reporting mean **and** spread of FVA is the honest way to state a model's edge — a single number hides whether it's reliable.")
+
+# ==========================================================================
+elif section == "8. Prediction intervals":
+    st.title("A point forecast isn't enough — inventory needs the range")
+    st.markdown(
+        f"""
+Safety stock and service levels are set from the **distribution** of demand,
+not its mean. So beyond a point forecast, the model also predicts an
+**{int(d['coverage'].iloc[0]['nominal_coverage'])}% prediction interval**
+(10th–90th percentile) using **quantile loss** — the same gradient-boosting
+model trained to predict percentiles instead of the mean.
+
+A well-calibrated interval should contain the actual value about
+{int(d['coverage'].iloc[0]['nominal_coverage'])}% of the time:
+        """
+    )
+    cov = d["coverage"].iloc[0]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Nominal coverage", f"{cov['nominal_coverage']:.0f}%")
+    c2.metric("Empirical coverage", f"{cov['empirical_coverage']:.1f}%",
+              help="Share of holdout actuals that fell inside the predicted interval.")
+    c3.metric("Mean interval width", f"{cov['mean_interval_width']:.1f} units")
+
+    g = d["granular"]
+    top_items = g.groupby("id")["sales"].sum().sort_values(ascending=False).index.tolist()
+    item = st.selectbox("Item", top_items)
+    idf = g[g["id"] == item].sort_values("date")
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["pred_upper"], mode="lines",
+                             line={"width": 0}, showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["pred_lower"], mode="lines", fill="tonexty",
+                             fillcolor="rgba(42,120,214,0.15)", line={"width": 0}, name="80% interval"))
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["pred_ml"], mode="lines", name="ML point forecast",
+                             line={"color": COLOR_ML, "width": 2}))
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["sales"], mode="lines+markers", name="Actual",
+                             line={"color": COLOR_ACTUAL, "width": 2}))
+    base_layout(fig, height=440, title=f"{item} — point forecast + 80% interval", yaxis_title="Units sold")
+    chart(fig)
+    st.caption(
+        f"Empirical coverage ({cov['empirical_coverage']:.0f}%) sits above the nominal 80%, so the "
+        "intervals are slightly **conservative** — safe for service levels, but a candidate for "
+        "tightening (calibrating the quantiles) to avoid over-stocking. The band is the model's own "
+        "uncertainty — wider where demand is harder to pin down — and is what a planner turns into safety stock."
+    )
+
+# ==========================================================================
+elif section == "9. Forecast horizon":
+    st.title("Forecasting the right way: no peeking at yesterday")
+    st.markdown(
+        f"""
+A subtle but critical point. It's easy to build a model that uses
+**yesterday's sales** (`lag_1`) to predict today — and get flattering
+accuracy. But a real demand plan is made **weeks ahead**: when you forecast
+day *t+{H}*, you don't yet know the sales of days *t+1 … t+{H}-1*.
+
+So every feature here is **horizon-aware**: for a {H}-day plan, the model may
+only use information knowable at the planning moment (lags ≥ {H} days,
+rolling stats shifted by {H}). The chart shows the honesty tax — an
+optimistic D+1 setup vs. the operational D+{H} one used everywhere else in
+this dashboard:
+        """
+    )
+    h = d["horizon"]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=h["horizon"], y=h["wmape"], name="WMAPE", marker_color=COLOR_ML,
+                         text=[f"{v:.1f}%" for v in h["wmape"]], textposition="outside"))
+    base_layout(fig, title="WMAPE: optimistic D+1 vs. operational horizon", yaxis_title="WMAPE (%)", height=340, has_legend=False)
+    chart(fig)
+    opt = h[h["horizon_days"] == 1].iloc[0]
+    ope = h[h["horizon_days"] == H].iloc[0]
+    st.info(
+        f"D+1 looks better ({opt['wmape']:.1f}% vs {ope['wmape']:.1f}% WMAPE) purely because it "
+        f"secretly uses recent sales the operational plan can't have. Reporting the optimistic number "
+        f"would overstate real-world accuracy — a common, quiet way forecasting projects mislead "
+        f"themselves. The whole dashboard reports the honest D+{H} figures.",
+        icon="⚠️",
+    )
+
+# ==========================================================================
+elif section == "10. Where the model struggles":
+    st.title("Not all categories are equally forecastable")
+    g = d["granular"]
+    cw = (g.groupby("cat_id").apply(lambda x: wmape(x["sales"], x["pred_ml"]) * 100, include_groups=False)
+          .reset_index(name="wmape").sort_values("wmape"))
+    fig = go.Figure(go.Bar(x=cw["wmape"], y=cw["cat_id"], orientation="h", marker_color=COLOR_ML,
+                           text=[f"{v:.1f}%" for v in cw["wmape"]], textposition="outside"))
+    base_layout(fig, title="ML WMAPE by category (item-level)", xaxis_title="WMAPE (%)", height=320, has_legend=False)
+    chart(fig)
+    best, worst = cw.iloc[0], cw.iloc[-1]
+    st.markdown(
+        f"""
+- **{best['cat_id']}** is easiest ({best['wmape']:.1f}% WMAPE) — higher, steadier volume per item.
+- **{worst['cat_id']}** is hardest ({worst['wmape']:.1f}% WMAPE) — lower, spikier, closer to intermittent demand.
+
+**Implication:** a single accuracy target across all categories doesn't make
+sense — {worst['cat_id']} needs a different service-level buffer than
+{best['cat_id']}, independent of forecasting method.
         """
     )
 
 # ==========================================================================
-elif section == "7. Model diagnostics":
-    st.title("Is the model actually learning something, or just lucky?")
-    st.markdown(
-        """
-Accuracy metrics (WMAPE, Bias) say *how far off* the forecast is on
-average — they don't say *why*, or whether the model is exploiting real
-signal versus overfitting noise. Three checks below look at that directly.
-        """
-    )
-
-    y_true = granular["sales"].to_numpy()
-    y_pred = granular["pred_ml"].to_numpy()
+elif section == "11. Model diagnostics":
+    st.title("Is the model actually learning, or just lucky?")
+    g = d["granular"]
+    y_true, y_pred = g["sales"].to_numpy(), g["pred_ml"].to_numpy()
     residuals = y_true - y_pred
-    r = np.corrcoef(y_true, y_pred)[0, 1]
-    r2 = r**2
+    r = float(np.corrcoef(y_true, y_pred)[0, 1])
 
-    st.markdown("#### 1. Actual vs. predicted — is there real correlation?")
-    max_val = max(y_true.max(), y_pred.max())
-    fig_scatter = go.Figure()
-    fig_scatter.add_trace(go.Scatter(
-        x=y_true, y=y_pred, mode="markers", name="Item-day",
-        marker={"color": COLOR_ML, "size": 5, "opacity": 0.35},
-    ))
-    fig_scatter.add_trace(go.Scatter(
-        x=[0, max_val], y=[0, max_val], mode="lines", name="Perfect forecast (y = x)",
-        line={"color": COLOR_MUTED, "width": 1.5, "dash": "dash"},
-    ))
-    fig_scatter.add_annotation(
-        x=max_val * 0.05, y=max_val * 0.92, xanchor="left",
-        text=f"Pearson r = {r:.2f}  (R² = {r2:.2f})",
-        showarrow=False, font={"color": "#0b0b0b", "size": 13},
-        bgcolor=SURFACE, bordercolor=GRID, borderwidth=1,
-    )
-    base_layout(fig_scatter, height=420, title="Actual vs. predicted sales (holdout, all items)",
-                xaxis_title="Actual units", yaxis_title="Predicted units")
-    st.plotly_chart(fig_scatter, width="stretch", theme=None)
+    st.markdown("#### 1. Actual vs. predicted")
+    mx = max(y_true.max(), y_pred.max())
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=y_true, y=y_pred, mode="markers", name="Item-day",
+                             marker={"color": COLOR_ML, "size": 5, "opacity": 0.35}))
+    fig.add_trace(go.Scatter(x=[0, mx], y=[0, mx], mode="lines", name="Perfect (y = x)",
+                             line={"color": COLOR_MUTED, "width": 1.5, "dash": "dash"}))
+    fig.add_annotation(x=mx * 0.05, y=mx * 0.92, xanchor="left", text=f"Pearson r = {r:.2f}  (R² = {r**2:.2f})",
+                       showarrow=False, font={"color": INK, "size": 13}, bgcolor=SURFACE, bordercolor=GRID, borderwidth=1)
+    base_layout(fig, height=420, title="Actual vs. predicted (holdout)", xaxis_title="Actual units", yaxis_title="Predicted units")
+    chart(fig)
     strength = "strong" if r >= 0.7 else "moderate" if r >= 0.4 else "weak"
-    st.caption(
-        f"r = {r:.2f} (R² = {r2:.2f}): a {strength} positive correlation — the model explains "
-        f"a real majority of the variance in daily demand, not noise. This doesn't contradict the "
-        f"~73% WMAPE seen earlier: WMAPE is dominated by low-volume days where even a small absolute "
-        f"miss is a large percentage error, while correlation reflects how well the model tracks the "
-        f"overall shape of demand, including the high-volume days that matter most for inventory."
-    )
+    st.caption(f"r = {r:.2f}: a {strength} correlation — the model tracks the shape of demand, "
+               "including the high-volume days that matter most for inventory, not just noise.")
 
-    st.markdown("#### 2. Residuals — is the model biased for specific volume ranges?")
-    fig_resid = go.Figure(go.Histogram(x=residuals, nbinsx=60, marker_color=COLOR_ML))
-    fig_resid.add_vline(x=0, line_color=COLOR_NAIVE, line_width=2)
-    fig_resid.add_vline(x=float(np.mean(residuals)), line_color=COLOR_ACTUAL, line_width=1.5, line_dash="dot")
-    base_layout(fig_resid, height=360, title="Residuals (actual − predicted)", xaxis_title="Residual (units)", yaxis_title="Count")
-    st.plotly_chart(fig_resid, width="stretch", theme=None)
-    st.caption(
-        f"Mean residual = {np.mean(residuals):+.2f} units (dotted line), close to the orange zero line — "
-        "consistent with the near-zero Bias reported earlier. The distribution is right-skewed: the model "
-        "misses by more on the (rarer) high-demand spike days than on typical days, which is expected — "
-        "spikes are driven by one-off events a lag/rolling-stat model can't fully anticipate."
-    )
+    st.markdown("#### 2. Residuals")
+    fig2 = go.Figure(go.Histogram(x=residuals, nbinsx=60, marker_color=COLOR_ML))
+    fig2.add_vline(x=0, line_color=COLOR_NAIVE, line_width=2)
+    base_layout(fig2, height=340, title="Residuals (actual − predicted)", xaxis_title="Residual (units)", yaxis_title="Count", has_legend=False)
+    chart(fig2)
+    st.caption(f"Mean residual = {residuals.mean():+.2f} units — consistent with the small negative Bias "
+               f"({s['bias_ml_granular']:+.1f}%, a slight under-forecast). Right-skew: the model misses "
+               "more on rare high-demand spikes than on typical days, as expected.")
 
-    st.markdown("#### 3. Feature importance — what is the model actually using?")
-    fig_imp = go.Figure(go.Bar(
-        x=feature_importance["importance"], y=feature_importance["feature"],
-        orientation="h", marker_color=COLOR_ML,
-    ))
-    fig_imp.update_yaxes(autorange="reversed")
-    base_layout(fig_imp, height=420, title="GradientBoostingRegressor feature importance", xaxis_title="Relative importance")
-    st.plotly_chart(fig_imp, width="stretch", theme=None)
-    top_feature = feature_importance.iloc[0]["feature"]
-    st.caption(
-        f"Top feature: **{top_feature}** — recent sales history dominates, which is expected for demand "
-        "forecasting (the strongest predictor of tomorrow's demand is usually yesterday's/last week's), "
-        "with calendar and price/promo features contributing secondary signal. This is a useful sanity "
-        "check: if a feature like a raw ID code had come out on top, that would flag overfitting/leakage "
-        "rather than genuine seasonal or promotional signal."
-    )
+    st.markdown("#### 3. Permutation feature importance")
+    fi = d["feature_importance"].sort_values("importance")
+    fig3 = go.Figure(go.Bar(x=fi["importance"], y=fi["feature"], orientation="h", marker_color=COLOR_ML))
+    base_layout(fig3, height=440, title="Permutation importance (MAE drop when shuffled)", xaxis_title="Importance", has_legend=False)
+    chart(fig3)
+    top = d["feature_importance"].sort_values("importance", ascending=False).iloc[0]["feature"]
+    st.caption(f"Measured by **permutation importance** (accuracy lost when a feature is shuffled) — more "
+               f"honest than tree split-counts. Top feature: **{top}**. Recent-history features dominating "
+               "is the expected, healthy pattern; a raw ID code on top would signal leakage.")
 
     st.divider()
-    st.markdown("#### 4. Why this model, what it changes day-to-day, and how to push it further")
-
+    st.markdown("#### 4. Why this model, and how to push it further")
     st.markdown(
         """
-**Why `GradientBoostingRegressor`, specifically.** Demand history like this
-is tabular, non-linear, and full of interaction effects (a price cut means
-something different on a weekend than midweek) — exactly the pattern
-tree-based gradient boosting is built for, without needing the manual
-feature scaling a linear model or neural net would. `scikit-learn`'s
-implementation was chosen over LightGBM/XGBoost deliberately: no extra
-native/compiled dependency, one `pip`/`uv` install, easy to reason about —
-appropriate for a 180-series sample. At the full 30k-series scale, LightGBM
-would be the practical choice mainly for **training speed**, not accuracy —
-gradient boosting is gradient boosting; the histogram-based split-finding
-is what changes.
+**Why `HistGradientBoostingRegressor` (scikit-learn).** Demand history is
+tabular, non-linear and full of interactions (a price cut behaves
+differently on a weekend) — the sweet spot for gradient boosting. The
+histogram-based variant (the technique LightGBM popularized) trains in
+seconds, which is what makes the rolling backtest above practical, with **no
+extra native dependency**. Its **Poisson loss** fits non-negative count
+demand, and its **quantile loss** gives the prediction intervals — one model
+family covering point and uncertainty forecasts.
+
+**Where tuning would realistically help:**
         """
     )
-
-    st.markdown("**What this means in day-to-day planning terms:**")
-    stockout_reduction = abs(g_bias_naive) - abs(g_bias_ml)
-    st.markdown(
-        f"""
-- Moving Bias from **{g_bias_naive*100:+.1f}%** to **{g_bias_ml*100:+.1f}%** means a planner using
-  this model's numbers to set replenishment quantities would stop
-  systematically under-ordering by ~{stockout_reduction*100:.1f} percentage points of volume —
-  fewer recurring stockouts on the affected SKUs, without needing a manual
-  safety-stock correction bolted on afterward.
-- A {(g_wmape_naive-g_wmape_ml)*100:.1f} pp WMAPE improvement at the item level compounds at the
-  category level (Section 5) — the forecast that reaches an S&OP meeting is
-  measurably more trustworthy, which in practice means planners spend less
-  time manually overriding it.
-- None of this requires a "black box": feature importance above is
-  inspectable, so a planner can be told *why* a number moved (e.g., a price
-  drop or an upcoming weekend), not just given the number.
-        """
-    )
-
-    st.markdown("**Where hyperparameter tuning would realistically help:**")
-    tuning_df = pd.DataFrame([
-        {"Hyperparameter": "n_estimators / learning_rate", "Current": "300 / 0.05", "Tuning direction": "Joint grid — more trees at a lower learning rate typically improves accuracy at the cost of training time; diminishing returns past a point specific to this data size."},
-        {"Hyperparameter": "max_depth", "Current": "4", "Tuning direction": "Shallow trees here to avoid overfitting on a 180-series sample. On the full dataset (30k series), depth 5–7 usually captures more item-specific interaction effects safely."},
-        {"Hyperparameter": "subsample", "Current": "1.0 (default)", "Tuning direction": "Sub-sampling rows per tree (e.g. 0.7–0.9, i.e. stochastic gradient boosting) usually reduces variance and improves holdout WMAPE — a likely first tuning move."},
-        {"Hyperparameter": "min_samples_leaf", "Current": "1 (default)", "Tuning direction": "Raising this (e.g. 20–50) smooths predictions for low-volume, intermittent items — directly targets the HOBBIES weakness seen in Section 6."},
-    ])
-    st.table(tuning_df.set_index("Hyperparameter"))
+    st.table(pd.DataFrame([
+        {"Hyperparameter": "max_iter / learning_rate", "Current": "300 / 0.05", "Direction": "More iterations at a lower rate usually helps until diminishing returns; cheap to search here."},
+        {"Hyperparameter": "max_depth / max_leaf_nodes", "Current": "4", "Direction": "Deeper trees (5–7) on the full 30k-series data capture more item-specific interactions safely."},
+        {"Hyperparameter": "l2_regularization", "Current": "0 (default)", "Direction": "Adding L2 smooths predictions for low-volume, intermittent items — targets the hardest category."},
+        {"Hyperparameter": "min_samples_leaf", "Current": "20 (default)", "Direction": "Raising it further reduces overfitting on spiky, sparse series."},
+    ]).set_index("Hyperparameter"))
     st.caption(
-        "Proper tuning would use `RandomizedSearchCV` (or Optuna) with **time-series cross-validation** "
-        "— never a random k-fold, which would leak future data into training the same way a random "
-        "train/test split would. Given the noise floor at item-store granularity (Section 6), the "
-        "larger, more reliable accuracy gain is architectural — forecasting at a less noisy grain "
-        "(e.g., item × region) and disaggregating down — rather than squeezing more out of this "
-        "model's hyperparameters alone."
+        "Proper tuning would use `RandomizedSearchCV` (or Optuna) with **time-series cross-validation** — "
+        "never a random k-fold, which leaks the future. Given the noise floor at item-store grain, the "
+        "larger gain is architectural — forecasting at a less noisy grain (item × region) and "
+        "disaggregating — rather than squeezing hyperparameters alone."
     )
 
 # ==========================================================================
-elif section == "8. Explore an item":
+elif section == "12. Business impact":
+    st.title("What the accuracy gain is worth, in plain terms")
+    m = d["money"].iloc[0]
+    st.markdown(
+        f"""
+Accuracy percentages don't move planners — money and stockouts do. Over the
+{int(m['window_days'])}-day holdout on this 180-item sample, translating the
+**bias** of each method into demand volume × mean selling price
+(${m['mean_sell_price']:.2f}) gives a tangible read on what the forecast
+would cost in practice.
+        """
+    )
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Naive: under-provisioned demand", f"${m['naive_gap_value']:,.0f}",
+              help="Actual demand the naive plan would have failed to cover (units short × mean price).")
+    c2.metric("ML: under-provisioned demand", f"${m['ml_gap_value']:,.0f}")
+    c3.metric("Exposure avoided by ML", f"${m['avoided_value']:,.0f}", delta_color="normal")
+
+    fig = go.Figure(go.Bar(
+        x=["Naive seasonal", "ML (Poisson HistGBR)"],
+        y=[m["naive_gap_value"], m["ml_gap_value"]],
+        marker_color=[COLOR_NAIVE, COLOR_ML],
+        text=[f"${m['naive_gap_value']:,.0f}", f"${m['ml_gap_value']:,.0f}"], textposition="outside",
+    ))
+    base_layout(fig, title="Under-provisioned demand value (lower = fewer stockouts)", yaxis_title="USD", height=340, has_legend=False)
+    chart(fig)
+    st.caption(
+        "Illustrative, not a P&L: it prices the *systematic* forecast gap, not every individual miss, and "
+        "on a 180-item sample of one store. But it's the right *shape* of argument — scaled to 30k series "
+        "across the chain, closing a structural under-forecast is a material working-capital and "
+        "service-level number, which is exactly why the o9 / SAP IBP investment exists."
+    )
+
+# ==========================================================================
+elif section == "13. Explore an item":
     st.title("Actual vs. forecast, item by item")
-    item_ids = sorted(granular["id"].unique())
-    selected_id = st.selectbox("Item", item_ids)
-    item_df = granular[granular["id"] == selected_id].sort_values("date")
-    item_wmape_ml = wmape(item_df["sales"], item_df["pred_ml"]) * 100
-    item_wmape_naive = wmape(item_df["sales"], item_df["pred_naive"]) * 100
-
+    g = d["granular"]
+    item = st.selectbox("Item", sorted(g["id"].unique()))
+    idf = g[g["id"] == item].sort_values("date")
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=item_df["date"], y=item_df["sales"], name="Actual",
-                              mode="lines+markers", line={"color": COLOR_ACTUAL, "width": 2}))
-    fig.add_trace(go.Scatter(x=item_df["date"], y=item_df["pred_naive"], name="Naive seasonal",
-                              mode="lines", line={"color": COLOR_NAIVE, "width": 2, "dash": "dot"}))
-    fig.add_trace(go.Scatter(x=item_df["date"], y=item_df["pred_ml"], name="ML (GradientBoosting)",
-                              mode="lines", line={"color": COLOR_ML, "width": 2}))
-    base_layout(fig, height=440, title=f"{selected_id} — 8-week holdout", yaxis_title="Units sold")
-    st.plotly_chart(fig, width="stretch", theme=None)
-
-    col1, col2 = st.columns(2)
-    col1.metric(f"WMAPE — {selected_id} (ML)", f"{item_wmape_ml:.1f}%", f"{(item_wmape_ml-item_wmape_naive):+.1f} pp vs. naive", delta_color="inverse")
-    col2.metric("Category", item_df["cat_id"].iloc[0])
-    st.caption("Pick a few different items — notice how much noisier low-volume items are than high-volume ones, regardless of model.")
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["sales"], name="Actual",
+                             mode="lines+markers", line={"color": COLOR_ACTUAL, "width": 2}))
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["pred_naive"], name="Naive seasonal",
+                             mode="lines", line={"color": COLOR_NAIVE, "width": 2, "dash": "dot"}))
+    fig.add_trace(go.Scatter(x=idf["date"], y=idf["pred_ml"], name="ML (Poisson HistGBR)",
+                             mode="lines", line={"color": COLOR_ML, "width": 2}))
+    base_layout(fig, height=440, title=f"{item} — {H}-day holdout", yaxis_title="Units sold")
+    chart(fig)
+    c1, c2 = st.columns(2)
+    iw_ml = wmape(idf["sales"], idf["pred_ml"]) * 100
+    iw_nv = wmape(idf["sales"], idf["pred_naive"]) * 100
+    c1.metric(f"WMAPE — {item} (ML)", f"{iw_ml:.1f}%", f"{iw_ml-iw_nv:+.1f} pp vs. naive", delta_color="inverse")
+    c2.metric("Category", idf["cat_id"].iloc[0])
+    st.caption("Low-volume items are noisier than high-volume ones regardless of model — the reason category-level accuracy (Section 6) reads so differently.")
 
 # ==========================================================================
 elif section == "Technology & Methodology":
     st.title("Technology & Methodology")
-    st.markdown(
-        "Built as a hands-on exploration of demand planning fundamentals ahead of an "
-        "interview for a demand planning / data science role."
-    )
+    st.markdown("A hands-on case study in demand planning, built on real retail data.")
 
     st.markdown("### Data source")
     st.markdown(
         """
 **[M5 Forecasting - Accuracy](https://www.kaggle.com/competitions/m5-forecasting-accuracy)**
-— a Kaggle competition dataset built from real Walmart sales history
-(2011–2016, 10 stores, 3 US states, 3,049 products). Chosen deliberately
-over a synthetic dataset: it is the standard public benchmark in demand
-forecasting research and practice, so results here are comparable to a
-body of published work rather than tuned to an artificial signal.
+— a Kaggle competition dataset from real Walmart sales (2011–2016, 10 stores,
+3 US states, 3,049 products), the standard public benchmark in demand
+forecasting. Downloaded via the Kaggle API.
         """
     )
-
     st.markdown("### Technology stack")
-    stack_df = pd.DataFrame([
-        {"Layer": "Data source & ETL", "Tools": "Kaggle API (`kagglehub`), pandas"},
-        {"Layer": "Modeling", "Tools": "scikit-learn (`GradientBoostingRegressor`), numpy"},
+    st.table(pd.DataFrame([
+        {"Layer": "Data & ETL", "Tools": "Kaggle API (kagglehub), pandas"},
+        {"Layer": "Modeling", "Tools": "scikit-learn — HistGradientBoostingRegressor (Poisson + quantile loss)"},
+        {"Layer": "Validation", "Tools": "rolling-origin backtesting, horizon-aware features"},
         {"Layer": "Dashboard", "Tools": "Streamlit, Plotly"},
-        {"Layer": "Environment & dependencies", "Tools": "uv (`pyproject.toml` / `uv.lock`)"},
-        {"Layer": "Testing & CI", "Tools": "pytest, ruff, GitHub Actions"},
+        {"Layer": "Env & deps", "Tools": "uv (pyproject.toml / uv.lock)"},
+        {"Layer": "Testing & CI", "Tools": "pytest (incl. leakage tests), ruff, GitHub Actions"},
         {"Layer": "Version control", "Tools": "git / GitHub"},
-    ])
-    st.table(stack_df.set_index("Layer"))
-
+    ]).set_index("Layer"))
     st.markdown("### Methodology")
     st.markdown(
-        """
-1. **Data acquisition** — downloaded the M5 dataset via the Kaggle API
-   (`kagglehub`), after accepting the competition rules.
-2. **ETL** — reshaped the wide `sales_train_validation.csv` into a long,
-   one-row-per-item-store-day table; merged in calendar (date, weekday,
-   events) and weekly price data. Full detail in **"2. Data & ETL."**
-3. **Exploratory analysis** — checked scale (zero-sales frequency, daily
-   volume distribution), weekly seasonality, and the effect of calendar
-   events on demand *before* building any model, to sanity-check what a
-   model should be able to learn.
-4. **Feature engineering** — lag features (1/7/14/28 days), rolling
-   mean/std (7/28 days), calendar features, and price/promo signal.
-5. **Validation design** — a **time-based** train/holdout split (last 8
-   weeks held out), not a random split. A random split would leak future
-   information into training and overstate accuracy — the model must only
-   ever see the past, matching how it would be used in production.
-6. **Modeling** — a naive seasonal baseline (same-weekday historical
-   average) against `GradientBoostingRegressor`, deliberately a simple,
-   well-understood model rather than a heavier gradient-boosting library,
-   to keep the focus on the demand-planning framing rather than model
-   tuning.
-7. **Evaluation** — **WMAPE** and **Bias**, chosen over plain MAPE/RMSE
-   because they're the metrics demand planning teams actually act on;
-   computed at both the item-store and category (rollup) level. Full
-   detail in **"7. Model diagnostics"**: correlation, residual analysis,
-   and feature importance, so the accuracy numbers aren't taken on faith.
+        f"""
+1. **Acquisition** — M5 via the Kaggle API.
+2. **ETL** — reshape wide→long, merge calendar + weekly price (Section 2).
+3. **Exploratory analysis** — scale, zero-sales frequency, seasonality, event effects, *before* modeling.
+4. **Horizon-aware feature engineering** — leak-free lags/rolling stats for a {H}-day plan (Section 9).
+5. **Validation design** — time-based split **and** rolling-origin backtesting (Section 7); never a random split.
+6. **Modeling** — naive seasonal baseline vs. Poisson histogram gradient boosting; quantile models for intervals.
+7. **Evaluation** — WMAPE, Bias, **FVA**, prediction-interval coverage, and a business-value framing, at item and category level.
+8. **Engineering** — modular `src/` package, unit tests including **data-leakage tests**, linting and CI.
         """
     )
-
     st.caption("Source code: see the repository this app is deployed from.")

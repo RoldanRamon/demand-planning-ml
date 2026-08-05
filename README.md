@@ -1,66 +1,65 @@
 # Demand Planning with Machine Learning
 
+![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)
+
 Forecasting daily product demand on the real **M5 Forecasting - Accuracy**
-dataset (Walmart, via Kaggle), comparing a statistical baseline against a
-Machine Learning model — evaluated with the metrics demand planning teams
-actually use in production: **WMAPE** and **Bias**, at both a granular
-(item x store) and aggregated (category rollup) level.
+dataset (Walmart, via Kaggle) with an operational, honestly-validated setup —
+a statistical baseline vs. gradient boosting — evaluated with the metrics
+demand planning teams actually act on: **WMAPE**, **Bias**, **Forecast Value
+Added (FVA)**, and prediction-interval coverage, at both item and category
+level.
+
+![Dashboard](docs/dashboard.jpg)
+
+> Replace `OWNER/REPO` in the CI badge above once the repository is pushed.
 
 ## Why this project
 
-Built as a hands-on exploration of demand planning fundamentals: how
-forecast accuracy is measured in a supply chain context, why aggregation
-level matters, and where ML earns its keep over a naive seasonal baseline.
+A hands-on case study in demand planning fundamentals: how forecast accuracy
+is measured in a supply chain context, why aggregation level and forecast
+horizon change the answer, and where ML earns its keep over a naive baseline —
+built on real retail data rather than a toy dataset.
+
+## What makes it more than "train a model"
+
+- **Horizon-honest forecasting** — features are leak-free for a real
+  28-day-ahead plan (no secretly using yesterday's sales); the dashboard
+  quantifies the accuracy "tax" of doing it honestly.
+- **Rolling-origin backtesting** — the model is retrained at 4 successive
+  cut-offs, so its edge over the baseline is shown to be stable, not a
+  one-window fluke.
+- **Forecast Value Added (FVA)** — the demand-planning KPI for "is this
+  model worth running?", reported overall and per category.
+- **Prediction intervals** — quantile models give an 80% interval with a
+  coverage check, because inventory needs the range, not just the mean.
+- **Poisson loss** — appropriate for non-negative count demand.
+- **Business framing** — the bias reduction translated into an illustrative
+  dollar value of avoided under-provisioning.
+- **Engineering** — modular `src/` package, unit tests **including
+  data-leakage tests**, linting and CI.
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
-    A[M5 raw data\ncalendar / sales / prices] --> B[Reshape to long format\none row per item-store-day]
-    B --> C[Feature engineering\nlags, rolling stats,\ncalendar, price, promo]
-    C --> D{Train / test split\ntime-based, 8-week holdout}
-    D --> E1[Baseline\nnaive seasonal]
-    D --> E2[ML model\nGradientBoostingRegressor]
-    E1 --> F[Evaluate: WMAPE & Bias]
+    A[M5 raw data<br/>calendar / sales / prices] --> B[ETL<br/>reshape to long, merge]
+    B --> C[Horizon-aware features<br/>leak-free lags, rolling, calendar]
+    C --> D{Time-based split<br/>+ rolling-origin backtest}
+    D --> E1[Baseline<br/>naive seasonal]
+    D --> E2[ML<br/>Poisson HistGBR]
+    D --> E3[Quantile models<br/>80% interval]
+    E1 --> F[Evaluate: WMAPE, Bias, FVA, coverage]
     E2 --> F
-    F --> G1[Granular\nitem x store]
-    F --> G2[Aggregated\ncategory rollup]
+    E3 --> F
+    F --> G1[Granular<br/>item x store]
+    F --> G2[Aggregated<br/>category rollup]
 ```
-
-## Results
-
-Store `CA_1`, sample of 60 items per category (180 series), 8-week holdout.
-
-| Level                      | Model                  | WMAPE | Bias  |
-|----------------------------|-------------------------|------:|------:|
-| Item x Store (granular)    | Naive seasonal          | 79.7% | -7.5% |
-| Item x Store (granular)    | ML (GradientBoosting)   | 72.7% | +0.7% |
-| Category (aggregated)      | Naive seasonal          | 18.7% | -7.5% |
-| Category (aggregated)      | ML (GradientBoosting)   | 15.0% | +0.7% |
-
-Two takeaways that matter more in practice than the raw WMAPE numbers:
-
-- **Bias improves the most.** The naive baseline systematically
-  under-forecasts (-7.5%); the ML model is nearly neutral (+0.7%). Bias
-  drives inventory decisions more directly than error magnitude does.
-- **Rollup effect.** Error at the individual item level (72–80% WMAPE)
-  looks alarming, but drops to 15–19% once aggregated to category — the
-  level most S&OP decisions are actually made at.
-
-ML WMAPE by category (granular): FOODS 60.6% | HOUSEHOLD 80.6% | HOBBIES 100.1%.
 
 ## Dashboard
 
-An interactive Streamlit app (`app.py`) walks through the results as a short
-narrative — one point per section, the chart as evidence for that point —
-rather than a grid of loose charts:
-
-1. The problem
-2. Does ML help? (WMAPE, then the bigger story: Bias)
-3. Why Bias, not just error
-4. The rollup effect (granular vs. category)
-5. Where the model struggles (by category)
-6. Explore an item (interactive)
+An interactive Streamlit app (`app.py`) walks through the analysis as a
+narrative — data & ETL, results, FVA, the rollup effect, backtesting,
+prediction intervals, forecast horizon, diagnostics, and business impact:
 
 ```bash
 uv run streamlit run app.py
@@ -70,14 +69,22 @@ uv run streamlit run app.py
 
 ```
 .
-├── app.py                # Streamlit dashboard (narrative + charts)
-├── src/m5_forecast.py     # pipeline: features, baseline, ML, metrics
-├── tests/                 # unit tests for the WMAPE/Bias metrics
-├── .github/workflows/     # CI: lint (ruff) + tests on every push
-├── data/                  # M5 CSVs (gitignored, see setup below)
-├── results/               # forecast_results CSVs (granular + category)
-├── pyproject.toml         # dependencies, managed with uv
-└── requirements.txt       # exported for Streamlit Community Cloud
+├── app.py                    # Streamlit dashboard (narrative + charts)
+├── src/
+│   ├── config.py             # paths, scope, hyperparameters
+│   ├── etl.py                # load & reshape M5, EDA aggregates
+│   ├── features.py           # horizon-aware, leak-free feature engineering
+│   ├── metrics.py            # WMAPE, Bias, FVA
+│   ├── models.py             # naive baseline, Poisson + quantile HistGBR
+│   ├── backtest.py           # rolling-origin backtesting
+│   └── pipeline.py           # orchestration; writes results/*.csv
+├── tests/                    # unit tests incl. data-leakage tests
+├── .github/workflows/ci.yml  # lint (ruff) + tests on every push
+├── data/                     # M5 CSVs (gitignored, see setup)
+├── results/                  # metric artifacts consumed by the dashboard
+├── docs/dashboard.jpg        # dashboard screenshot
+├── pyproject.toml            # dependencies, managed with uv
+└── requirements.txt          # exported for Streamlit Community Cloud
 ```
 
 ## Setup
@@ -92,15 +99,15 @@ uv sync
 uv run python -c "import kagglehub; print(kagglehub.competition_download('m5-forecasting-accuracy'))"
 # then symlink/copy the resulting CSVs into ./data/
 
-uv run python src/m5_forecast.py   # regenerate results/*.csv
-uv run streamlit run app.py         # explore the dashboard
-uv run pytest                        # run the test suite
+uv run python -m src.pipeline    # regenerate results/*.csv
+uv run streamlit run app.py       # explore the dashboard
+uv run pytest                      # run the test suite (incl. leakage tests)
 ```
 
 ## Notes
 
-- Model is a plain `GradientBoostingRegressor` (scikit-learn) — no
-  LightGBM/XGBoost dependency, kept deliberately simple to focus on the
-  demand planning framing rather than model tuning.
-- Sampled to one store / subset of items to keep runtime fast; the same
-  pipeline generalizes to the full dataset.
+- Model is scikit-learn's `HistGradientBoostingRegressor` — histogram-based
+  gradient boosting (the technique LightGBM popularized), fast enough to
+  backtest across windows with no heavy native dependency.
+- Runs on a sample (one store, 60 items/category) for fast iteration; the
+  same pipeline generalizes to the full 30,490-series dataset.

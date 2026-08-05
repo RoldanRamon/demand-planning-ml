@@ -1,0 +1,2 @@
+wmape_naive_granular,wmape_ml_granular,bias_naive_granular,bias_ml_granular,wmape_naive_category,wmape_ml_category,fva_overall,backtest_fva_mean,backtest_fva_std,horizon_days
+77.31816864676905,75.29834954394246,-5.215879455230368,-3.7490852576049685,16.63286004056795,16.779934303549044,2.612347315227033,2.091218643623538,1.3430993033890164,28

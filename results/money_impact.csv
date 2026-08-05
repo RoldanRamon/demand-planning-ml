@@ -1,0 +1,2 @@
+mean_sell_price,naive_gap_units,ml_gap_units,naive_gap_value,ml_gap_value,avoided_value,window_days
+4.961700882575879,360.0,258.76186447989494,1786.2123177273163,1283.8989713668745,502.3133463604417,28
