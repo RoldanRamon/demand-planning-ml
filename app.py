@@ -113,6 +113,10 @@ st.sidebar.caption(
     f"Store CA_1, {N_SERIES} series, {H}-day operational horizon, rolling-origin backtested. "
     "Baseline: naive seasonal. Model: HistGradientBoosting (Poisson)."
 )
+st.sidebar.markdown(
+    "[GitHub repo](https://github.com/RoldanRamon/demand-planning-ml) · "
+    "[Kaggle notebook](https://www.kaggle.com/code/ramonroldan/m5-demand-planning-with-machine-learning)"
+)
 
 # ==========================================================================
 if section == "1. The problem":

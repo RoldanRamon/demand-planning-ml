@@ -2,6 +2,9 @@
 
 ![CI](https://github.com/RoldanRamon/demand-planning-ml/actions/workflows/ci.yml/badge.svg)
 
+**[▶ Live dashboard](https://demand-planning-ml-ramon.streamlit.app/)** ·
+**[Kaggle notebook](https://www.kaggle.com/code/ramonroldan/m5-demand-planning-with-machine-learning)**
+
 Forecasting daily product demand on the real **M5 Forecasting - Accuracy**
 dataset (Walmart, via Kaggle) with an operational, honestly-validated setup —
 a statistical baseline vs. gradient boosting — evaluated with the metrics
