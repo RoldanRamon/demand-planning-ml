@@ -1,0 +1,30 @@
+# Normalize line endings to LF in the repo; let git convert to the
+# platform's native ending on checkout (CRLF on Windows) where sensible.
+* text=auto eol=lf
+
+# Explicit text types (avoid any ambiguity/binary misdetection)
+*.py text
+*.md text
+*.toml text
+*.yml text
+*.yaml text
+*.json text
+*.csv text
+*.gitattributes text
+*.gitignore text
+
+# Windows-specific scripts, if any ever get added, should keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary — never touch line endings
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.parquet binary
+*.pkl binary
+*.joblib binary
+
+# Lockfiles: keep byte-for-byte reproducible, don't let tooling touch them
+uv.lock -diff

@@ -47,16 +47,31 @@ def load_data():
     return granular, category, daily_category, dow_seasonality, promo_effect, eda_summary, feature_importance
 
 
-def base_layout(fig, height=380, **kwargs):
+INK = "#0b0b0b"
+MUTED_INK = "#52514e"
+
+
+def base_layout(fig, height=380, has_legend=True, **kwargs):
+    title = kwargs.pop("title", None)
+    if title is not None:
+        kwargs["title"] = {"text": title, "font": {"color": INK}}
+    bottom_margin = 55 if has_legend else 10
     fig.update_layout(
         height=height,
-        margin={"t": 40, "l": 10, "r": 10, "b": 10},
+        margin={"t": 45, "l": 10, "r": 10, "b": bottom_margin},
         plot_bgcolor=SURFACE,
         paper_bgcolor=SURFACE,
-        font={"color": "#0b0b0b"},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0},
-        xaxis={"gridcolor": GRID, "zeroline": False},
-        yaxis={"gridcolor": GRID, "zeroline": False},
+        font={"color": INK},
+        legend={
+            "orientation": "h", "yanchor": "top", "y": -0.15, "xanchor": "left", "x": 0,
+            "font": {"color": INK}, "bgcolor": "rgba(0,0,0,0)",
+        } if has_legend else {},
+        xaxis={"gridcolor": GRID, "zeroline": False, "color": MUTED_INK,
+               "tickfont": {"color": MUTED_INK}, "title": {"font": {"color": MUTED_INK}},
+               "linecolor": GRID},
+        yaxis={"gridcolor": GRID, "zeroline": False, "color": MUTED_INK,
+               "tickfont": {"color": MUTED_INK}, "title": {"font": {"color": MUTED_INK}},
+               "linecolor": GRID},
         **kwargs,
     )
     return fig
@@ -179,7 +194,7 @@ generalizes to the full 30,490-series dataset.
         color = [COLOR_ML, COLOR_NAIVE, "#4a3aa7"][i % 3]
         fig.add_trace(go.Scatter(x=g["date"], y=g["total_sales"], name=cat, mode="lines", line={"color": color, "width": 1.5}))
     base_layout(fig, height=380, title="Total daily sales by category (full 2011–2016 history, sampled series)", yaxis_title="Units sold")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
     st.caption(
         f"{s['pct_zero_sales_days']:.1f}% of item-store-days have zero sales — typical of retail at "
         "SKU × store granularity, and the reason WMAPE (not plain MAPE, which breaks at zero) is used throughout."
@@ -191,7 +206,7 @@ generalizes to the full 30,490-series dataset.
         dow_plot = dow_seasonality.set_index("dow_name").reindex(dow_order).reset_index()
         fig_dow = go.Figure(go.Bar(x=dow_plot["dow_name"], y=dow_plot["avg_sales"], marker_color=COLOR_ML))
         base_layout(fig_dow, title="Weekly seasonality (avg. sales by weekday)", yaxis_title="Avg. units", height=320)
-        st.plotly_chart(fig_dow, width="stretch")
+        st.plotly_chart(fig_dow, width="stretch", theme=None)
     with right:
         promo_plot = promo_effect.copy()
         promo_plot["promo_label"] = promo_plot["promo_flag"].map({0: "No event", 1: "Event day"})
@@ -200,7 +215,7 @@ generalizes to the full 30,490-series dataset.
             sub = promo_plot[promo_plot["promo_label"] == label]
             fig_promo.add_trace(go.Bar(x=sub["cat_id"], y=sub["avg_sales"], name=label, marker_color=color))
         base_layout(fig_promo, barmode="group", title="Avg. sales: event day vs. normal day", yaxis_title="Avg. units", height=320)
-        st.plotly_chart(fig_promo, width="stretch")
+        st.plotly_chart(fig_promo, width="stretch", theme=None)
 
     st.caption(
         "Weekends and calendar events (used as the `promo_flag` / `snap_CA` features) visibly shift "
@@ -222,7 +237,7 @@ elif section == "3. Does ML help?":
     fig.add_annotation(x="ML (GradientBoosting)", y=g_wmape_ml * 100, text=f"-{(g_wmape_naive-g_wmape_ml)*100:.1f} pp",
                         showarrow=True, arrowhead=2, ay=-40, font={"color": COLOR_ML, "size": 14})
     base_layout(fig, title="WMAPE — item × store level (lower is better)", yaxis_title="WMAPE (%)")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
 
     st.markdown("### But look at Bias, not just WMAPE")
     fig2 = go.Figure()
@@ -234,7 +249,7 @@ elif section == "3. Does ML help?":
     fig2.add_annotation(x="ML (GradientBoosting)", y=g_bias_ml * 100, text="~neutral",
                          showarrow=True, arrowhead=2, ay=-40, font={"color": COLOR_ML, "size": 13})
     base_layout(fig2, title="Bias — item × store level (0% is the goal)", yaxis_title="Bias (%)")
-    st.plotly_chart(fig2, width="stretch")
+    st.plotly_chart(fig2, width="stretch", theme=None)
 
     st.info(
         f"The naive baseline systematically **under-forecasts by {abs(g_bias_naive)*100:.1f}%** "
@@ -288,7 +303,7 @@ level, where individual errors partly cancel out.
     fig.add_annotation(x=levels[1], y=c_wmape_ml * 100, text="15.0% — the number\nthat reaches S&OP",
                         showarrow=True, arrowhead=2, ay=-50, font={"color": COLOR_ML, "size": 13})
     base_layout(fig, barmode="group", title="WMAPE by aggregation level", yaxis_title="WMAPE (%)")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
 
     st.info(
         "WMAPE drops from ~75% to ~15–19% once aggregated to category — the same forecasts, "
@@ -312,7 +327,7 @@ elif section == "6. Where the model struggles":
         text=[f"{v:.1f}%" for v in cat_wmape["wmape"]], textposition="outside",
     ))
     base_layout(fig, title="ML WMAPE by category (item-level)", xaxis_title="WMAPE (%)", height=320)
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
 
     best = cat_wmape.iloc[0]
     worst = cat_wmape.iloc[-1]
@@ -365,7 +380,7 @@ signal versus overfitting noise. Three checks below look at that directly.
     )
     base_layout(fig_scatter, height=420, title="Actual vs. predicted sales (holdout, all items)",
                 xaxis_title="Actual units", yaxis_title="Predicted units")
-    st.plotly_chart(fig_scatter, width="stretch")
+    st.plotly_chart(fig_scatter, width="stretch", theme=None)
     strength = "strong" if r >= 0.7 else "moderate" if r >= 0.4 else "weak"
     st.caption(
         f"r = {r:.2f} (R² = {r2:.2f}): a {strength} positive correlation — the model explains "
@@ -380,7 +395,7 @@ signal versus overfitting noise. Three checks below look at that directly.
     fig_resid.add_vline(x=0, line_color=COLOR_NAIVE, line_width=2)
     fig_resid.add_vline(x=float(np.mean(residuals)), line_color=COLOR_ACTUAL, line_width=1.5, line_dash="dot")
     base_layout(fig_resid, height=360, title="Residuals (actual − predicted)", xaxis_title="Residual (units)", yaxis_title="Count")
-    st.plotly_chart(fig_resid, width="stretch")
+    st.plotly_chart(fig_resid, width="stretch", theme=None)
     st.caption(
         f"Mean residual = {np.mean(residuals):+.2f} units (dotted line), close to the orange zero line — "
         "consistent with the near-zero Bias reported earlier. The distribution is right-skewed: the model "
@@ -395,7 +410,7 @@ signal versus overfitting noise. Three checks below look at that directly.
     ))
     fig_imp.update_yaxes(autorange="reversed")
     base_layout(fig_imp, height=420, title="GradientBoostingRegressor feature importance", xaxis_title="Relative importance")
-    st.plotly_chart(fig_imp, width="stretch")
+    st.plotly_chart(fig_imp, width="stretch", theme=None)
     top_feature = feature_importance.iloc[0]["feature"]
     st.caption(
         f"Top feature: **{top_feature}** — recent sales history dominates, which is expected for demand "
@@ -477,7 +492,7 @@ elif section == "8. Explore an item":
     fig.add_trace(go.Scatter(x=item_df["date"], y=item_df["pred_ml"], name="ML (GradientBoosting)",
                               mode="lines", line={"color": COLOR_ML, "width": 2}))
     base_layout(fig, height=440, title=f"{selected_id} — 8-week holdout", yaxis_title="Units sold")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
 
     col1, col2 = st.columns(2)
     col1.metric(f"WMAPE — {selected_id} (ML)", f"{item_wmape_ml:.1f}%", f"{(item_wmape_ml-item_wmape_naive):+.1f} pp vs. naive", delta_color="inverse")
