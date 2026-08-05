@@ -1,0 +1,2 @@
+n_series,n_days,date_min,date_max,pct_zero_sales_days,mean_daily_sales,std_daily_sales
+180,1913,2011-01-29,2016-04-24,65.59330893883953,1.1654875994656444,3.10238329872956

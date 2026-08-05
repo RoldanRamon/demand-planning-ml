@@ -106,11 +106,45 @@ def naive_seasonal_forecast(train, test):
     return t["sales_pred"].to_numpy()
 
 
+def compute_eda_artifacts(df):
+    """Full-period exploratory aggregates, computed before any train/test split."""
+    daily_category = (
+        df.groupby(["cat_id", "date"])["sales"].sum().reset_index(name="total_sales")
+    )
+
+    dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    dow_seasonality = df.groupby("dow")["sales"].mean().reset_index(name="avg_sales")
+    dow_seasonality["dow_name"] = dow_seasonality["dow"].map(dict(enumerate(dow_names)))
+
+    promo_effect = (
+        df.groupby(["cat_id", "promo_flag"])["sales"].mean().reset_index(name="avg_sales")
+    )
+
+    summary = pd.DataFrame([{
+        "n_series": df["id"].nunique(),
+        "n_days": df["date"].nunique(),
+        "date_min": df["date"].min().date().isoformat(),
+        "date_max": df["date"].max().date().isoformat(),
+        "pct_zero_sales_days": float((df["sales"] == 0).mean() * 100),
+        "mean_daily_sales": float(df["sales"].mean()),
+        "std_daily_sales": float(df["sales"].std()),
+    }])
+
+    return daily_category, dow_seasonality, promo_effect, summary
+
+
 def run():
     print(f"Loading M5 data (store={STORE_ID}, ~{N_ITEMS_PER_CAT} items/category)...")
     df = load_long_format()
     df = add_features(df)
     print(f"{df['id'].nunique()} series, {len(df):,} rows")
+
+    RESULTS_DIR.mkdir(exist_ok=True)
+    daily_category, dow_seasonality, promo_effect, summary = compute_eda_artifacts(df)
+    daily_category.to_csv(RESULTS_DIR / "eda_daily_category.csv", index=False)
+    dow_seasonality.to_csv(RESULTS_DIR / "eda_dow_seasonality.csv", index=False)
+    promo_effect.to_csv(RESULTS_DIR / "eda_promo_effect.csv", index=False)
+    summary.to_csv(RESULTS_DIR / "eda_summary.csv", index=False)
 
     cutoff = df["date"].max() - pd.Timedelta(days=TEST_DAYS)
     train = df[df["date"] <= cutoff].dropna(subset=["lag_28"]).copy()
@@ -130,6 +164,12 @@ def run():
     )
     model.fit(train[feature_cols], train["sales"])
     test_feat["pred_ml"] = np.clip(model.predict(test_feat[feature_cols]), 0, None)
+
+    feature_importance = pd.DataFrame({
+        "feature": feature_cols,
+        "importance": model.feature_importances_,
+    }).sort_values("importance", ascending=False)
+    feature_importance.to_csv(RESULTS_DIR / "feature_importance.csv", index=False)
 
     test_feat["pred_naive"] = naive_seasonal_forecast(
         df[df["date"] <= cutoff], test_feat[["id", "date"]]
@@ -152,7 +192,6 @@ def run():
     for cat, g in test_feat.groupby("cat_id"):
         print(f"{cat:12s}  WMAPE={wmape(g['sales'].to_numpy(), g['pred_ml'].to_numpy())*100:5.1f}%")
 
-    RESULTS_DIR.mkdir(exist_ok=True)
     test_feat.to_csv(RESULTS_DIR / "m5_forecast_results.csv", index=False)
     agg.to_csv(RESULTS_DIR / "m5_forecast_results_category.csv", index=False)
     print(f"\nResults saved to {RESULTS_DIR}/")
