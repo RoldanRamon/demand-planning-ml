@@ -21,3 +21,8 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+
+[tool.ruff]
+# Notebooks follow different style norms (top-of-cell side effects, inline
+# imports); lint the library/app code, not the exploratory notebook.
+extend-exclude = ["notebooks"]
