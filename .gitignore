@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets
+.env
+
+# Competition data (large, license-restricted) - see README for download steps
+data/
+
+# Internal working notes (not meant for publication)
+CLAUDE.md

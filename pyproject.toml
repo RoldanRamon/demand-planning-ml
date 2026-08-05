@@ -1,0 +1,12 @@
+[project]
+name = "demand-planning-ml"
+version = "0.1.0"
+description = "Demand forecasting on the M5 (Walmart) dataset: statistical baseline vs. ML, with business-oriented metrics (WMAPE, Bias) and hierarchical rollup."
+requires-python = ">=3.10"
+dependencies = [
+    "kagglehub>=1.0.2",
+    "matplotlib>=3.10.9",
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "scikit-learn>=1.7.2",
+]
