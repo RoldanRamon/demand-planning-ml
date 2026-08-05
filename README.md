@@ -49,14 +49,35 @@ Two takeaways that matter more in practice than the raw WMAPE numbers:
 
 ML WMAPE by category (granular): FOODS 60.6% | HOUSEHOLD 80.6% | HOBBIES 100.1%.
 
+## Dashboard
+
+An interactive Streamlit app (`app.py`) walks through the results as a short
+narrative — one point per section, the chart as evidence for that point —
+rather than a grid of loose charts:
+
+1. The problem
+2. Does ML help? (WMAPE, then the bigger story: Bias)
+3. Why Bias, not just error
+4. The rollup effect (granular vs. category)
+5. Where the model struggles (by category)
+6. Explore an item (interactive)
+
+```bash
+uv run streamlit run app.py
+```
+
 ## Project structure
 
 ```
 .
-├── src/m5_forecast.py   # pipeline: features, baseline, ML, metrics
-├── data/                # M5 CSVs (gitignored, see setup below)
-├── results/             # forecast_results CSVs (granular + category)
-└── pyproject.toml       # dependencies, managed with uv
+├── app.py                # Streamlit dashboard (narrative + charts)
+├── src/m5_forecast.py     # pipeline: features, baseline, ML, metrics
+├── tests/                 # unit tests for the WMAPE/Bias metrics
+├── .github/workflows/     # CI: lint (ruff) + tests on every push
+├── data/                  # M5 CSVs (gitignored, see setup below)
+├── results/               # forecast_results CSVs (granular + category)
+├── pyproject.toml         # dependencies, managed with uv
+└── requirements.txt       # exported for Streamlit Community Cloud
 ```
 
 ## Setup
@@ -71,7 +92,9 @@ uv sync
 uv run python -c "import kagglehub; print(kagglehub.competition_download('m5-forecasting-accuracy'))"
 # then symlink/copy the resulting CSVs into ./data/
 
-uv run python src/m5_forecast.py
+uv run python src/m5_forecast.py   # regenerate results/*.csv
+uv run streamlit run app.py         # explore the dashboard
+uv run pytest                        # run the test suite
 ```
 
 ## Notes
